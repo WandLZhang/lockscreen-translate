@@ -49,8 +49,33 @@ MODELS = {
     "deepseek-v3.2":  {"provider": "maas", "publisher": "deepseek-ai", "vertex_id": "deepseek-v3.2-maas",                "region": "global", "grounding": False},
 }
 
+# Confirmed mistranslations, pinned per vocabulary item. Each entry is a set of trigger substrings
+# to look for in the user's input, plus the rule appended to the system prompt when one hits.
+# Nothing is injected unless a trigger matches, so every other translation is byte-identical.
+#
+# jealousy — measured 2026-09-16 across 22 inputs on the deployed config. 妒忌 (dou3 gei6) came
+# back only for the bare word "jealous". Inside a sentence the model picks 羨慕 (first person),
+# 眼紅 (when a specific gain is named), 呷醋 (when there is no context at all), or 嫉妒/葡萄.
+# 妒忌 is the neutral everyday verb and is attested with an object (我唔妒忌你). A 32-concept
+# sweep the same day found no other term with this problem: 25 were stable and idiomatic.
+PINNED = [
+    (("jealous", "envy", "envious"),
+     'jealousy — 妒忌 (dou3 gei6) is the default for "jealous" and "jealous of".\n'
+     '  眼紅 only when the sentence names a specific thing gained (a promotion, a car)\n'
+     '  呷醋 only when the context is romantic\n'
+     '  羨慕 only for "envy"/"admire" — it is admiring envy, never plain "jealous"\n'
+     '  嫉妒 never (written register).  葡萄 never (internet slang).'),
+]
+
 _clients = {}
 _token = {"t": None, "exp": 0.0}
+
+
+def _pinned_rules(text):
+    """Rules for any pinned term this input mentions. Membership over a tiny table — nothing is
+    parsed, and an input that mentions none of them pays nothing."""
+    low = text.lower()
+    return [rule for triggers, rule in PINNED if any(t in low for t in triggers)]
 
 
 def _anthropic(region):
@@ -245,6 +270,15 @@ def translate(request):
                 print(f"web verify: injected {len(ctx)} chars of Gemini-fetched context")
         except Exception as e:
             print(f"web verify fetch failed (falling back to no-web): {e}")
+
+    # Pinned terms go in LAST, after any web context. The search fetch reports whatever HK usage it
+    # finds, which for these terms is the wrong word often enough to matter; the pin has to outrank it.
+    rules = _pinned_rules(text)
+    if rules:
+        system = system + ("\n\n## PINNED TERMS — measured corrections for this input. These "
+                           "outrank both your own preference and the web context above:\n"
+                           + "\n".join(rules))
+        print(f"pinned terms: injected {len(rules)} rule(s)")
 
     user = USER_TMPL.format(text=text)
     return Response(_stream(spec, system, user, grounding),
