@@ -53,18 +53,28 @@ MODELS = {
 # to look for in the user's input, plus the rule appended to the system prompt when one hits.
 # Nothing is injected unless a trigger matches, so every other translation is byte-identical.
 #
+# Every rule states the Cantonese line and the Mandarin line separately. The prompt writes both
+# columns, so an unscoped rule lands on both — the first version of the jealousy entry banned 嫉妒
+# outright and pushed 妒忌 into the Mandarin column, which is the one word Mandarin actually wants.
+#
 # jealousy — measured 2026-09-16 across 22 inputs on the deployed config. 妒忌 (dou3 gei6) came
 # back only for the bare word "jealous". Inside a sentence the model picks 羨慕 (first person),
 # 眼紅 (when a specific gain is named), 呷醋 (when there is no context at all), or 嫉妒/葡萄.
-# 妒忌 is the neutral everyday verb and is attested with an object (我唔妒忌你). A 32-concept
-# sweep the same day found no other term with this problem: 25 were stable and idiomatic.
+# 妒忌 is the neutral everyday Cantonese verb and is attested with an object (我唔妒忌你). The two
+# languages want opposite words here: 妒忌 is everyday in Cantonese and low-frequency, southern-
+# sounding in Mandarin, where 嫉妒 (jídù) is the default. A 32-concept sweep the same day found no
+# other term with this problem: 25 were stable and idiomatic.
 PINNED = [
     (("jealous", "envy", "envious"),
-     'jealousy — 妒忌 (dou3 gei6) is the default for "jealous" and "jealous of".\n'
-     '  眼紅 only when the sentence names a specific thing gained (a promotion, a car)\n'
-     '  呷醋 only when the context is romantic\n'
-     '  羨慕 only for "envy"/"admire" — it is admiring envy, never plain "jealous"\n'
-     '  嫉妒 never (written register).  葡萄 never (internet slang).'),
+     'jealousy —\n'
+     '  Cantonese line: 妒忌 (dou3 gei6) is the default for "jealous" and "jealous of".\n'
+     '    眼紅 only when the sentence names a specific thing gained (a promotion, a car)\n'
+     '    呷醋 only when the context is romantic\n'
+     '    羨慕 only for "envy"/"admire" — it is admiring envy, never plain "jealous"\n'
+     '    Never 嫉妒 here (written register), never 葡萄 (internet slang).\n'
+     '  Mandarin line: 嫉妒 (jídù) is the default — the standard Mandarin word.\n'
+     '    羨慕 only for "envy"/"admire".\n'
+     '    Never 妒忌 here; it is low-frequency and reads as southern/Cantonese.'),
 ]
 
 _clients = {}
