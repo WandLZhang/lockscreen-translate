@@ -241,7 +241,7 @@
   // ---------- dictionary pop-out ----------
   var DICT=null;
   (function loadDict(){
-    var url='https://storage.googleapis.com/wz-canto-dict/canto-dict.min.json';
+    var url='https://storage.googleapis.com/wz-convo-live-canto-dict/canto-dict.min.json';
     var use=function(j){ DICT=j.entries||j; wrapWords(); };   // dict may land after a result is shown
     var plain=function(){ fetch(url).then(function(r){return r.json();}).then(use).catch(function(){}); };
     try { if(window.caches){ caches.open('lt-dict').then(function(c){ c.match(url).then(function(r){
