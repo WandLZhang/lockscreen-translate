@@ -26,18 +26,23 @@ from flask import Response
 from flask_cors import cross_origin
 
 PROJECT = os.environ.get("LT_PROJECT", "wz-cloud-claude")
-DEFAULT_MODEL = os.environ.get("LT_MODEL", "claude-sonnet-4-6")
+DEFAULT_MODEL = os.environ.get("LT_MODEL", "gemini-4-argon")
 SHARED_TOKEN = os.environ.get("LT_SHARED_TOKEN", "")
 GROUNDING_MODE = os.environ.get("LT_GROUNDING", "auto")  # auto|on|off
-MAX_TOKENS = int(os.environ.get("LT_MAX_TOKENS", "2048"))
+MAX_TOKENS = int(os.environ.get("LT_MAX_TOKENS", "8000"))
 
 _PROMPTS = pathlib.Path(__file__).parent / "prompts"
 SPAN_PROMPT = (_PROMPTS / "en-to-pu-yue-everyday.md").read_text()
 PLAIN_PROMPT = (_PROMPTS / "en-to-pu-yue-everyday-plain.md").read_text()
 USER_TMPL = "Translate to colloquial Cantonese and Mandarin:\n\n{text}"
 
-# Friendly id -> Vertex spec. IDs verified 2026-07-22 in wz-cloud-claude.
+# Friendly id -> Vertex spec. Gemini 4 IDs verified 2026-12-10 in wz-cloud-claude.
 MODELS = {
+    "gemini-4-argon":         {"provider": "gemini", "vertex_id": "gemini-4-argon",    "region": "global", "grounding": True},
+    "gemini-4-neon":          {"provider": "gemini", "vertex_id": "gemini-4-neon",     "region": "global", "grounding": True},
+    "gemini-4-neon-low":      {"provider": "gemini", "vertex_id": "gemini-4-neon",     "region": "global", "grounding": True, "thinking_level": "low"},
+    "gemini-4-hydrogen":      {"provider": "gemini", "vertex_id": "gemini-4-hydrogen", "region": "global", "grounding": True},
+    "gemini-4-hydrogen-low":  {"provider": "gemini", "vertex_id": "gemini-4-hydrogen", "region": "global", "grounding": True, "thinking_level": "low"},
     "claude-sonnet-4-6": {"provider": "anthropic", "vertex_id": "claude-sonnet-4-6", "region": "global", "grounding": True},
     "claude-opus-4-8":   {"provider": "anthropic", "vertex_id": "claude-opus-4-8",   "region": "global", "grounding": True},
     "gemini-3.6-flash":       {"provider": "gemini", "vertex_id": "gemini-3.6-flash",       "region": "global", "grounding": True},
@@ -184,6 +189,8 @@ def _stream(spec, system, user, grounding):
         elif provider == "gemini":
             from google.genai import types
             cfg = dict(system_instruction=system, max_output_tokens=MAX_TOKENS)
+            if spec.get("thinking_level"):
+                cfg["thinking_config"] = types.ThinkingConfig(thinking_level=spec["thinking_level"])
             if grounding:
                 cfg["tools"] = [types.Tool(google_search=types.GoogleSearch())]
             stream = _genai(spec.get("region", "global")).models.generate_content_stream(
@@ -196,8 +203,9 @@ def _stream(spec, system, user, grounding):
                     yield _sse({"type": "chunk", "text": t})
                 if getattr(chunk, "usage_metadata", None):
                     um = chunk.usage_metadata
+                    thoughts = getattr(um, "thoughts_token_count", None) or 0
                     usage = {"input_tokens": getattr(um, "prompt_token_count", None),
-                             "output_tokens": getattr(um, "candidates_token_count", None)}
+                             "output_tokens": (getattr(um, "candidates_token_count", None) or 0) + thoughts}
 
         elif provider == "maas":
             model = f'{spec["publisher"]}/{spec["vertex_id"]}'

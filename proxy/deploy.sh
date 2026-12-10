@@ -7,9 +7,9 @@
 # Env overrides:
 #   LT_PROJECT      GCP project            (default wz-cloud-claude)
 #   LT_REGION       function deploy region (default us-central1)
-#   LT_MODEL        default model id       (default: winner.json, else claude-sonnet-4-6)
+#   LT_MODEL        default model id       (default: winner.json, else gemini-4-argon)
 #   LT_GROUNDING    auto|on|off            (default auto)
-#   MIN_INSTANCES   warm instances         (default 0; set 1 to kill cold-start latency, small idle cost)
+#   MIN_INSTANCES   warm instances         (default 2; kills cold-start latency for parallel web=false/true)
 #   LT_SECRET_NAME  Secret Manager secret  (default lockscreen-translate-token; skipped if absent)
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -17,7 +17,7 @@ cd "$(dirname "$0")"
 PROJECT="${LT_PROJECT:-wz-cloud-claude}"
 REGION="${LT_REGION:-us-east4}"  # us-east4 is the org-allowed Cloud Run region (matches cloud-claude)
 GROUNDING="${LT_GROUNDING:-auto}"
-MIN_INSTANCES="${MIN_INSTANCES:-1}"   # 1 warm instance by default — kills cold-start latency
+MIN_INSTANCES="${MIN_INSTANCES:-2}"   # 2 warm instances by default — matches parallel web=false/true phone calls
 SECRET_NAME="${LT_SECRET_NAME:-lockscreen-translate-token}"
 
 # Default model = latest benchmark winner, if available.
@@ -27,7 +27,7 @@ if [[ -z "${LT_MODEL:-}" ]]; then
     LT_MODEL=$(python3 -c "import json,sys;print(json.load(open('$WINNER'))['id'])")
     echo "Using benchmark winner: $LT_MODEL  (from $WINNER)"
   else
-    LT_MODEL="claude-sonnet-4-6"
+    LT_MODEL="gemini-4-argon"
     echo "No winner.json found; defaulting model to $LT_MODEL"
   fi
 fi
