@@ -24,6 +24,8 @@ import pathlib
 import functions_framework
 from flask import Response
 from flask_cors import cross_origin
+from google import genai
+from google.genai import types
 
 PROJECT = os.environ.get("LT_PROJECT", "wz-cloud-claude")
 DEFAULT_MODEL = os.environ.get("LT_MODEL", "gemini-4-argon")
@@ -102,7 +104,6 @@ def _anthropic(region):
 
 
 def _genai(location):
-    from google import genai
     _clients.setdefault("g", {})
     if location not in _clients["g"]:
         _clients["g"][location] = genai.Client(vertexai=True, project=PROJECT, location=location)
@@ -130,12 +131,10 @@ def _maas(region):
 
 
 def _web_context(text):
-    """Forced Gemini google_search fetch (thinking OFF) -> current HK usage to inject. ~5-6s.
-    Fresh client (thread-safe). Hosted search otherwise barely fires; the hard instruction +
-    google_search tool makes it search reliably. Returns '' on failure (caller falls back)."""
-    from google import genai
-    from google.genai import types
-    client = genai.Client(vertexai=True, project=PROJECT, location="global")
+    """Forced Gemini google_search fetch (thinking OFF) -> current HK usage to inject.
+    Reuses the pre-warmed global genai client. Hosted search otherwise barely fires; the hard
+    instruction + google_search tool makes it search reliably. Returns '' on failure."""
+    client = _genai("global")
     cfg = types.GenerateContentConfig(
         system_instruction=("You MUST call the google_search tool to verify CURRENT Hong Kong "
                             "Cantonese usage before answering. Return the current colloquial term(s) "
@@ -157,6 +156,8 @@ def _stream(spec, system, user, grounding):
     full = []
     citations = []
     usage = {}
+    t0 = time.perf_counter()
+    ttft = None
     print(f"STREAM start provider={provider} model={spec['vertex_id']} region={spec.get('region')} "
           f"grounding={grounding} sys_len={len(system)} user={user!r}")
     try:
@@ -176,6 +177,8 @@ def _stream(spec, system, user, grounding):
                     if getattr(ev, "type", None) == "content_block_delta" and hasattr(ev, "delta"):
                         t = getattr(ev.delta, "text", None)
                         if t:
+                            if ttft is None:
+                                ttft = time.perf_counter() - t0
                             full.append(t)
                             yield _sse({"type": "chunk", "text": t})
                 fm = s.current_message_snapshot
@@ -187,7 +190,6 @@ def _stream(spec, system, user, grounding):
                                 citations.append({"url": c.url, "title": getattr(c, "title", "")})
 
         elif provider == "gemini":
-            from google.genai import types
             cfg = dict(system_instruction=system, max_output_tokens=MAX_TOKENS)
             if spec.get("thinking_level"):
                 cfg["thinking_config"] = types.ThinkingConfig(thinking_level=spec["thinking_level"])
@@ -199,6 +201,8 @@ def _stream(spec, system, user, grounding):
             for chunk in stream:
                 t = getattr(chunk, "text", None)
                 if t:
+                    if ttft is None:
+                        ttft = time.perf_counter() - t0
                     full.append(t)
                     yield _sse({"type": "chunk", "text": t})
                 if getattr(chunk, "usage_metadata", None):
@@ -216,6 +220,8 @@ def _stream(spec, system, user, grounding):
             for chunk in stream:
                 if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
                     t = chunk.choices[0].delta.content
+                    if ttft is None:
+                        ttft = time.perf_counter() - t0
                     full.append(t)
                     yield _sse({"type": "chunk", "text": t})
                 if getattr(chunk, "usage", None):
@@ -227,8 +233,10 @@ def _stream(spec, system, user, grounding):
         content = "".join(full)
         done = {"type": "done", "content": content, "usage": usage,
                 "model": spec["vertex_id"], "citations": citations}
-        print(f"STREAM done model={spec['vertex_id']} out_len={len(content)} usage={usage} "
-              f"citations={len(citations)} content={content!r}")
+        ttft_s = f"{ttft:.2f}s" if ttft is not None else "none"
+        total_s = f"{time.perf_counter() - t0:.2f}s"
+        print(f"STREAM done model={spec['vertex_id']} ttft={ttft_s} total={total_s} "
+              f"out_len={len(content)} usage={usage} citations={len(citations)} content={content!r}")
         yield _sse(done)
     except Exception as e:
         print(f"STREAM error model={spec.get('vertex_id')}: {type(e).__name__}: {e}")
@@ -303,3 +311,35 @@ def translate(request):
                     mimetype="text/event-stream",
                     headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no",
                              "Access-Control-Allow-Origin": "*"})
+
+
+def _warmup():
+    """Pre-load the Gemini SDK client, Pydantic validators, ADC token, and Vertex TLS session at
+    container startup (under Cloud Run startup-cpu-boost) so the first request on a recycled
+    min-instance pays zero lazy-init overhead."""
+    t0 = time.perf_counter()
+    spec = MODELS.get(DEFAULT_MODEL, {})
+    region = spec.get("region", "global")
+    try:
+        client = _genai("global")
+        if region != "global" and spec.get("provider") == "gemini":
+            client = _genai(region)
+        types.GenerateContentConfig(
+            system_instruction="warmup",
+            max_output_tokens=16,
+            tools=[types.Tool(google_search=types.GoogleSearch())],
+        )
+        types.GenerateContentResponse.model_validate(
+            {"candidates": [{"content": {"parts": [{"text": ""}]}}]}
+        )
+        warm_model = spec["vertex_id"] if spec.get("provider") == "gemini" else "gemini-3.6-flash"
+        client.models.count_tokens(model=warm_model, contents="hi")
+        if spec.get("provider") == "anthropic":
+            _anthropic(region)
+        print(f"WARMUP done model={warm_model} elapsed={time.perf_counter() - t0:.2f}s")
+    except Exception as e:
+        print(f"WARMUP failed ({time.perf_counter() - t0:.2f}s): {type(e).__name__}: {e}")
+
+
+if not os.environ.get("LT_SKIP_WARMUP"):
+    _warmup()
